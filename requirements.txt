@@ -22,3 +22,6 @@ pytest>=8.0
 
 # Configuration
 pyyaml>=6.0
+
+# Progress bars
+tqdm>=4.66

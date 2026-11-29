@@ -1,0 +1,2 @@
+transaction_cost,kappa,selected,best_iteration,mean_pnl,std_pnl,mae_pnl,rmse_pnl,q01,q05,q50,q95,q99,cvar_5,hedge_effectiveness,mean_turnover,mean_transaction_cost,max_abs_position
+0.005000,1.000000,True,105,-1.596137,1.681073,1.722040,2.318055,-7.372613,-4.454075,-1.325245,0.127688,1.816064,-6.350750,0.956077,3.881459,1.847242,3.000000

@@ -1,0 +1,15 @@
+{
+  "num_test_paths": 10000,
+  "premium": 4.262157333666851,
+  "selected_kappa": {
+    "0.005": 1.0
+  },
+  "paired_ppo_minus_analytical": {
+    "0.005": {
+      "mean_pnl_diff": 0.38682429562540926,
+      "se_mean_pnl_diff": 0.009106815001344947,
+      "rmse_ppo": 2.3180545860560375,
+      "rmse_analytical": 2.7390487514358774
+    }
+  }
+}

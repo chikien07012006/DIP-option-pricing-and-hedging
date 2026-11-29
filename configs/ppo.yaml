@@ -1,0 +1,44 @@
+# ==========================================
+# PPO Hedging Configuration (Strategy 3)
+# ==========================================
+# Contract and market parameters come from configs/pricing.yaml, path
+# simulation (mu, true volatility, test seed) and transaction-cost levels
+# from configs/hedging.yaml, so all three strategies share one setup.
+#
+# State : (tau/T, ln(S/K)/(sigma sqrt T), ln(S/H)/(sigma sqrt T), I, Delta_{i-1}, Delta_analytical)
+# Action: Delta = clip(Delta_analytical + beta * a, delta_min, delta_max), a in [-1, 1]
+# Reward: R - kappa/2 * R^2, R = daily change in (cash + Delta*S - liability) minus costs
+
+env:
+  beta: 0.5
+  delta_min: -3.0
+  delta_max: 0.5
+
+# One policy per (transaction cost, kappa); kappa is chosen per cost on validation.
+risk_aversion: [1.0, 10.0]
+seed: 0
+
+training:
+  iterations: 150              # PPO iterations (rollout + update)
+  paths_per_iteration: 1024    # fresh GBM paths per rollout -> 1024 * 63 = 64,512 steps
+  train_seed_offset: 100000    # rollout seeds = offset + iteration (disjoint from val/test)
+
+ppo:
+  hidden_sizes: [64, 64]       # actor and critic, separate networks
+  init_action_std: 0.2         # Gaussian std in action units (Delta noise = beta * std)
+  learning_rate: 3.0e-4
+  lr_schedule: linear          # linear decay to 0
+  gamma: 1.0                   # finite horizon, Monte Carlo return Q_t = sum_{k>=t} R_k
+  epochs: 10                   # K
+  minibatch_size: 4096
+  clip_epsilon: 0.2
+  value_coef: 0.5              # c1
+  entropy_coef: 0.0            # c2
+  max_grad_norm: 0.5
+  target_kl: 0.02              # early stop of the epochs
+
+validation:
+  num_paths: 5000
+  random_seed: 2027            # test paths use hedging.yaml seed 2026
+  every: 5                     # iterations between validation runs
+  metric: rmse                 # sqrt(mean(P&L^2)): distance of terminal P&L from 0
