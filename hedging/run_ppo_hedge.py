@@ -117,7 +117,7 @@ def plot_cost_sensitivity(summary, cvar_key, output):
     metrics = [("mean_pnl", "Mean P&L"), ("std_pnl", "Std P&L"), ("rmse_pnl", "RMSE of P&L"),
                (cvar_key, "CVaR 5%"), ("mean_turnover", "Turnover (shares)")]
     fig, axes = plt.subplots(1, len(metrics), figsize=(4 * len(metrics), 4))
-    for name in ["Analytical Δ", "Analytical Δ clipped", "MC Δ (CRN)", "PPO"]:
+    for name in ["Analytical Δ", "MC Δ (CRN)", "PPO"]:
         part = summary[summary["strategy"] == name]
         for ax, (col, _) in zip(axes, metrics):
             ax.plot(part["transaction_cost"] * 100, part[col], marker="o", color=COLORS[name], label=name)
