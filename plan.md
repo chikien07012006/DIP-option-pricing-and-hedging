@@ -39,7 +39,7 @@ Build a reproducible workflow for pricing and dynamically hedging a down-and-in 
 - Inputs: `spot_price, strike_price, barrier_to_spot_ratio, time_to_maturity, volatility, risk_free_rate`. `barrier_level` is dropped because it equals `spot_price × barrier_to_spot_ratio`.
 - Inputs are standardised with train-set mean and standard deviation; the target is the raw analytical price, with no target scaling.
 
-## Phase 3 — Classical dynamic hedging (in progress)
+## Phase 3 — Classical dynamic hedging ✅ closed (extensions deferred)
 
 - [x] Vectorise Monte Carlo pricing for bump-and-revalue Delta. Inner paths are simulated as growth factors `S_T = S·R_T`, `min S = S·min R` and shared across all hedge paths.
 - [x] Implement self-financing portfolio accounting for stock holdings, cash, transaction costs, and terminal liquidation (`hedging/portfolio.py`).
@@ -48,11 +48,11 @@ Build a reproducible workflow for pricing and dynamically hedging a down-and-in 
 - [x] Strategy 2: Monte Carlo Delta hedging with Common Random Numbers (`hedging/mc_delta.py`).
 - [x] Run paired strategy comparisons on the same real-world price paths (`hedging/run_mc_hedge.py`).
 - [x] Evaluate transaction-cost sensitivity at 0%, 0.1%, 0.5%, and 1%.
-- [ ] Compare daily and weekly rebalancing (`rebalance_every: 5` in `configs/hedging.yaml`).
-- [ ] Evaluate volatility misspecification with true volatilities of 20% and 40% versus a 30% hedging model (`true_volatility`).
-- [ ] Repeat the MC-Delta run over several inner-path seeds before drawing conclusions on std/CVaR differences.
+- [ ] *(deferred)* Compare daily and weekly rebalancing (`rebalance_every: 5` in `configs/hedging.yaml`).
+- [ ] *(deferred)* Evaluate volatility misspecification with true volatilities of 20% and 40% versus a 30% hedging model (`true_volatility`).
+- [ ] *(deferred)* Repeat the MC-Delta run over several inner-path seeds before drawing conclusions on std/CVaR differences.
 
-**Delivered so far:** terminal P&L distributions, cost-sensitivity summaries, turnover, CVaR, a pathwise hedge illustration on a barrier-hit path, and the two-strategy comparison table (`results/tables/hedging_comparison.*`).
+**Delivered:** terminal P&L distributions, cost-sensitivity summaries, turnover, CVaR, a pathwise hedge illustration on a barrier-hit path, and the two-strategy comparison table (`results/tables/hedging_comparison.*`).
 
 **Decisions:**
 - The hedger is short one DIP and holds Δ shares, where Δ < 0 means a short stock position. The target is terminal P&L = 0 on every path.
@@ -60,22 +60,39 @@ Build a reproducible workflow for pricing and dynamically hedging a down-and-in 
 - 10,000 real-world GBM paths (μ = 3%, σ = 30%). Both strategies use the same premium: the Reiner--Rubinstein price, 4.2622.
 - Analytical Δ: central difference of the closed form, h = 1e-4·S, before knock-in; Black--Scholes put Δ after knock-in.
 - MC Δ: forward difference `[V(S+h) − V(S)]/h` with h = 1%·S. M = 5,000 fresh inner paths per date, with daily barrier monitoring. V(S) and V(S+h) use the same paths (CRN).
-- Metrics: mean P&L, std P&L, 5% CVaR, and turnover. MAE/RMSE are dropped because, with target 0, RMSE² = mean² + std².
+- Metrics: mean P&L, std P&L, 5% CVaR, quantiles, turnover, and total cost. MAE/RMSE are dropped from the report because, with target 0, RMSE² = mean² + std². RMSE is still used internally to select PPO checkpoints and κ.
+- The only realistic imperfection studied is transaction costs (0, 0.1%, 0.5%, 1%).
 
-## Phase 4 — PPO dynamic hedging
+## Phase 4 — PPO dynamic hedging ✅ closed
 
-- [ ] Build a Gymnasium environment with state `(time to maturity, log(S/K), log(S/H), barrier-hit flag, previous Delta, analytical Delta)`.
-- [ ] Define continuous actions as bounded adjustments to the analytical Delta.
-- [ ] Implement a reward based on self-financing P&L, transaction costs, and an optional mean--variance risk penalty.
-- [ ] Train PPO with Stable-Baselines3 across multiple random seeds.
-- [ ] Select the policy on validation paths and evaluate the deterministic policy on fresh test paths.
-- [ ] Compare PPO with analytical-Delta and Monte-Carlo-Delta hedging.
+- [x] Build a vectorised hedging environment (`hedging/ppo_env.py`, not Gymnasium) with state `(τ/T, ln(S/K), ln(S/H), barrier-hit flag, previous Delta, analytical Delta)`. Log-moneyness features are scaled by `σ√T`.
+- [x] Define continuous actions as bounded residuals on the analytical Delta: `Δ = clip(Δ_an + 0.5·a, −3, 0.5)`.
+- [x] Reward: daily self-financing P&L change `R` (net of costs) with a mean--variance penalty, `R − κ/2·R²`. `Σ R` equals the terminal P&L.
+- [x] Implement PPO from scratch in PyTorch (`hedging/ppo_agent.py`): Monte Carlo returns, no GAE, clip objective, critic MSE, entropy term, KL early stop, data discarded every iteration.
+- [x] Train one policy per (cost, κ), with κ ∈ {1, 10} and costs {0, 0.1%, 0.5%, 1%}: 8 runs, one seed (`hedging/train_ppo.py`).
+- [x] Select the checkpoint and κ on validation paths (seed 2027). Evaluate the deterministic policy on the test paths (seed 2026) shared with strategies 1–2 (`hedging/run_ppo_hedge.py`).
+- [x] Compare PPO with analytical-Delta and Monte-Carlo-Delta hedging.
+- [x] Consistency tests (`tests/test_ppo_env.py`). With a = 0, the env reproduces the clipped analytical hedge path by path, and the sum of rewards equals the portfolio P&L.
+- [ ] *(deferred)* Several training seeds.
+- [ ] *(deferred)* Terminal-variance reward `−(P_{i+1}² − P_i²)`, which sums to `−P&L_T²` and needs cumulative P&L in the state.
 
-**Deliverables:** PPO checkpoint, training curves, and comparative P&L, tail-risk, turnover, and cost analysis.
+**Delivered:** checkpoints (`results/checkpoints/ppo/`), learning curves, validation and selected-κ tables, test comparison (`results/tables/ppo_comparison.*`, `ppo_kappa_test.csv`), and the figures `ppo_comparison_pnl_hist`, `ppo_comparison_cost_sensitivity`, `ppo_path_example` and `ppo_policy_map`.
+
+**Results:**
+- Selected κ: 1 at 0%, 0.5% and 1% cost; 10 at 0.1%. At 0% and 0.1%, the two κ values are practically equal.
+- Without costs, PPO matches MC Δ on std (1.47 vs 1.45) and has the best CVaR (−2.63).
+- At 1% cost, PPO has turnover 3.55 vs 4.65, std 2.26 vs 2.89, and CVaR −9.85 vs −13.03 compared with analytical Δ.
+- A larger κ does worse at high cost. The per-step `R²` penalty makes the policy track the liability daily and underweights costs, which have the same sign every day.
+
+**Decisions:**
+- A residual action, so that the untrained policy is the analytical hedge (last actor layer initialised with gain 0.01).
+- Position limit [−3, 0.5]. The analytical Δ falls below −3 on 3.5% of test paths (minimum −7.4). Part of PPO's gain over analytical Δ comes from this limit.
+- The premium is the Reiner--Rubinstein price, the same as for strategies 1–2.
 
 ## Final validation and reporting
 
-- [ ] Use identical initial premiums, price paths, monitoring schedules, and accounting rules in all hedge comparisons.
+- [x] Use identical initial premiums, price paths, monitoring schedules, and accounting rules in all hedge comparisons.
 - [x] Report pricing accuracy, statistical efficiency, and runtime for every pricing method.
-- [ ] Report mean P&L, standard deviation, 5% CVaR, and turnover for every hedging strategy (done for strategies 1–2).
+- [x] Report mean P&L, standard deviation, 5% CVaR, quantiles, turnover, and total cost for every hedging strategy.
+- [x] Collect the report figures and tables in `report/` (`report/make_report.py`).
 - [ ] Keep negative results: PPO is an experimental extension and does not need to outperform classical Delta hedging for the project to be complete.

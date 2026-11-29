@@ -64,7 +64,18 @@ P&L_T  = Cash_T + Δ_T·S_T − cost_T − payoff
 
 1. **Analytical Delta:** a central finite difference of the closed-form DIP price before knock-in, then the Black--Scholes put Delta `N(d1) − 1` after knock-in.
 2. **Monte Carlo Delta (CRN):** a forward difference `[V(S+h) − V(S)]/h` with h = 1%·S. V is a Monte Carlo price with daily barrier monitoring over the remaining dates. Each date draws 5,000 fresh inner paths, and V(S) and V(S+h) reuse them (common random numbers). Because GBM is multiplicative, the inner paths are simulated once per date as growth factors and shared by all hedge paths.
-3. **PPO hedger:** a reinforcement-learning policy that adjusts the analytical Delta while accounting for its previous position and transaction costs.
+3. **PPO hedger:** a reinforcement-learning policy that corrects the analytical Delta, taking its previous position and transaction costs into account. PPO is written from scratch in PyTorch (`hedging/ppo_agent.py`) and trained on a vectorised environment (`hedging/ppo_env.py`) that uses the same accounting as `hedging/portfolio.py`.
+
+| Component | Design |
+| --- | --- |
+| State | `τ/T`, `ln(S/K)/(σ√T)`, `ln(S/H)/(σ√T)`, barrier-hit flag `I`, previous position `Δ_{i−1}`, analytical Delta `Δ_an` |
+| Action | residual `a ∈ [−1, 1]`; position `Δ = clip(Δ_an + 0.5·a, −3, 0.5)` |
+| Reward | `R − κ/2·R²`, where `R` is the daily change in `cash + Δ·S − liability` minus costs. Summed over the episode, `R` telescopes to the terminal P&L. |
+| Algorithm | Gaussian actor and separate critic (MLP 64-64, tanh). Monte Carlo returns `Q_t = Σ_{k≥t} R_k` (γ = 1, no GAE), advantage `A = Q − V_old`, clip ε = 0.2, value MSE, KL early stop at 0.02, data discarded after each iteration. |
+| Training | 150 iterations × 1,024 fresh GBM paths. One seed. One policy per (cost, κ) with κ ∈ {1, 10}. |
+| Selection | The checkpoint and κ are chosen on 5,000 validation paths (seed 2027) by RMSE of terminal P&L. Test paths (seed 2026) are never used in training or selection. |
+
+The initial actor outputs a ≈ 0, so training starts from the analytical-Delta hedge.
 
 ## Baseline experiment
 
@@ -155,18 +166,58 @@ On a barrier-hit path, Delta falls well below −1 as the price approaches the b
 
 ![Both hedging strategies on the same barrier-hit path](results/figures/hedging_comparison_path_example.png)
 
+### PPO vs classical hedging
+
+All strategies are evaluated on the same 10,000 test paths. The PPO κ shown for each cost is the one selected on validation.
+
+| Strategy | Transaction cost | Mean P&L | Std P&L | CVaR 5% | Turnover (shares) | Total cost |
+| --- | --- | --- | --- | --- | --- | --- |
+| Unhedged | 0.0% | +0.211 | 8.021 | -22.611 | 0.000 | 0.000 |
+| Analytical Δ | 0.0% | +0.240 | 1.612 | -2.891 | 4.652 | 0.000 |
+| MC Δ (CRN) | 0.0% | +0.253 | 1.451 | -3.477 | 4.585 | 0.000 |
+| PPO (κ=1) | 0.0% | +0.253 | 1.472 | -2.631 | 4.486 | 0.000 |
+| Analytical Δ | 0.1% | -0.204 | 1.578 | -3.716 | 4.652 | 0.443 |
+| MC Δ (CRN) | 0.1% | -0.186 | 1.505 | -4.340 | 4.585 | 0.437 |
+| PPO (κ=10) | 0.1% | -0.176 | 1.451 | -3.411 | 4.480 | 0.428 |
+| Analytical Δ | 0.5% | -1.983 | 1.890 | -7.552 | 4.652 | 2.215 |
+| MC Δ (CRN) | 0.5% | -1.942 | 2.009 | -8.028 | 4.585 | 2.187 |
+| PPO (κ=1) | 0.5% | -1.596 | 1.681 | -6.351 | 3.881 | 1.847 |
+| Analytical Δ | 1.0% | -4.206 | 2.891 | -13.031 | 4.652 | 4.430 |
+| MC Δ (CRN) | 1.0% | -4.138 | 2.968 | -12.954 | 4.585 | 4.374 |
+| PPO (κ=1) | 1.0% | -3.129 | 2.257 | -9.847 | 3.554 | 3.378 |
+
+- **Without costs**, PPO is about as good as MC Δ on std (1.47 vs 1.45) and has the best CVaR (−2.63). The gain over analytical Δ comes mostly from two things: the position limit [−3, 0.5] and a smaller short position near the barrier, which is consistent with daily rather than continuous monitoring (see `results/figures/ppo_policy_map.png`).
+- **With costs of 0.5% and 1%**, PPO trades less (turnover 3.55 vs 4.65 at 1%), so it pays about 1 less in costs. It also has the best mean, std and CVaR: at 1%, CVaR is −9.85 vs −13.03 for analytical Δ.
+- **κ.** At 0% and 0.1% cost, κ = 1 and κ = 10 give almost the same test results. At 0.5% and 1%, κ = 1 is better. The penalty `κ/2·R²` acts on each daily R, not on terminal P&L. Costs have the same sign every day, so a large κ pushes the policy to track the liability daily and trade more. See `results/tables/ppo_kappa_test.csv`.
+- **Limitations.** There is one training seed. PPO is a correction to the analytical Delta, not a hedge learned from scratch. Volatility misspecification is not tested.
+
+![Terminal P&L distributions: analytical Δ, MC Δ and PPO](results/figures/ppo_comparison_pnl_hist.png)
+
+![Hedging metrics across transaction costs](results/figures/ppo_comparison_cost_sensitivity.png)
+
+![PPO and the classical hedges on one barrier-hit path (0.5% cost)](results/figures/ppo_path_example.png)
+
 ### Reproducing the hedging results
 
 ```bash
 python -m hedging.run_analytical_hedge   # strategy 1 only
 python -m hedging.run_mc_hedge           # strategy 2 + comparison with strategy 1
+python -m hedging.train_ppo              # strategy 3: 4 costs x 2 kappas = 8 runs (~20 min on CPU)
+python -m hedging.run_ppo_hedge          # test evaluation of all strategies + PPO figures (~25 s)
+python -m pytest tests/                  # PPO environment consistency checks
 ```
 
-Settings are in [`configs/hedging.yaml`](configs/hedging.yaml).
+`train_ppo` accepts `--costs`, `--kappas` and `--iterations` to train a subset or run a quick smoke test.
+
+Settings are in [`configs/hedging.yaml`](configs/hedging.yaml) and [`configs/ppo.yaml`](configs/ppo.yaml).
+
+## Report bundle
+
+`python report/make_report.py` copies the figures and tables used in the written report into `report/figures/` and `report/tables/`.
 
 ## Evaluation
 
-Pricing methods are assessed with MAE, RMSE, relative error, confidence intervals, estimator variance, and runtime. Hedging strategies are compared against the target P&L = 0 using mean P&L, std P&L, 5% CVaR (mean P&L of the worst 5% of paths), and turnover.
+Pricing methods are assessed with MAE, RMSE, relative error, confidence intervals, estimator variance, and runtime. Hedging strategies are compared against the target P&L = 0. All metrics use terminal P&L across test paths: mean, std, 5% CVaR (mean P&L of the worst 5% of paths), quantiles (1%, 5%, 50%, 95%, 99%), turnover, and total transaction cost.
 
 ## Project layout
 
@@ -174,12 +225,15 @@ Pricing methods are assessed with MAE, RMSE, relative error, confidence interval
 configs/             # Pricing, hedging, and PPO experiment settings
 pricing/             # Analytical, Monte Carlo, and neural-network pricing modules,
                      # NN figures (nn_visualize.py) and method comparison (compare_methods.py)
-hedging/             # Self-financing accounting, analytical and MC Delta, experiment scripts
+hedging/             # Self-financing accounting, analytical and MC Delta, PPO env/agent,
+                     # training and evaluation scripts
+tests/               # PPO environment consistency tests
 stock_simulation/    # GBM path generator and plotting utility
 data/                # Dataset generation / split scripts and generated CSVs
-results/figures/     # Generated charts (GBM paths, NN learning curves and predictions)
-results/tables/      # Pricing comparison and NN metrics
-results/checkpoints/ # Trained MLP checkpoint
+results/figures/     # Generated charts (GBM, NN, hedging, PPO)
+results/tables/      # Pricing, NN, hedging and PPO tables
+results/checkpoints/ # Trained MLP and PPO checkpoints (results/checkpoints/ppo/)
+report/              # Figures and tables selected for the written report
 plan.md              # Implementation roadmap
 ```
 
